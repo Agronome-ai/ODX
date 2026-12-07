@@ -36,7 +36,7 @@
 # BUILDING THIS OUTSIDE AGRONOME: the base below is our private mirror and you cannot
 # pull it. Repoint FROM at an ODX image you control, built from the same upstream commit
 # as this branch's merge base — the guard checks exactly that. See FORK.md §7.
-FROM northamerica-northeast2-docker.pkg.dev/agronome-shared-services/agronome/engine-odx@sha256:c3db2d93abcbe216229be03f0806196b4a25d11b5ac54ee52d01abd0eee32c50
+FROM northamerica-northeast2-docker.pkg.dev/agronome-shared-services/agronome/engine-odx@sha256:f3f70cd9a0c4339eb5c52deb1e5d7e95d4988da69f92b6de3875d01067b5c949
 
 # VERSION GUARD — the base image must be built from the upstream commit this branch is
 # based on, not merely "some ODX". Compares the repo's VERSION against the image's own.
