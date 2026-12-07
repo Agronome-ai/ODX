@@ -38,7 +38,7 @@ KNOWN_FAILURES=(
 # Pinned so a CI result means something. If Docker Hub prunes this digest the pull
 # fails loudly — re-pin from `docker buildx imagetools inspect webodm/odx:latest`, or
 # from our own engine-odx mirror in Artifact Registry.
-ODX_IMAGE="${ODX_IMAGE:-webodm/odx@sha256:e3106d72d85f95321cf4ca4a921a9eb4b40fc711d195862121437080cab47a1e}"
+ODX_IMAGE="${ODX_IMAGE:-webodm/odx@sha256:f3f70cd9a0c4339eb5c52deb1e5d7e95d4988da69f92b6de3875d01067b5c949}"
 
 if [ "${1:-}" = "--docker" ]; then
     here="$(cd "$(dirname "$0")" && pwd)"

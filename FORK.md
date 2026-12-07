@@ -19,12 +19,12 @@ forked, reviewed, and argued with — not as a supported product.
 | | |
 |---|---|
 | upstream | `https://github.com/WebODM/ODX` |
-| merge base | [`6a75a351`](https://github.com/WebODM/ODX/commit/6a75a351) (upstream `master`, 2026-10-16) |
-| ODX version at that base | **3.8.4** (`VERSION`) |
+| merge base | [`3730775b`](https://github.com/WebODM/ODX/commit/3730775b) (upstream `master`, 2026-12-07) |
+| ODX version at that base | **3.8.7** (`VERSION`) |
 | shipping branch | **`agronome/dji-m3m-multispectral`** — the default branch of this repo |
 | `master` | a **verbatim mirror of upstream**, deliberately 0 commits ahead |
-| size | 16 files, ~3,400 lines added |
-| modified | 2026-08-01 – 2026-10-16 |
+| size | 16 files, ~3,500 lines added |
+| modified | 2026-08-01 – 2026-12-07 |
 
 `master` being a clean mirror is what makes the fork legible: `git diff master...HEAD` is
 *exactly* what we changed and nothing else. Please keep that property if you contribute.
@@ -34,7 +34,7 @@ forked, reviewed, and argued with — not as a supported product.
 ODX is licensed under the **GNU Affero General Public License v3.0**, and so is this fork.
 
 In satisfaction of AGPL-3.0 §5(a): the following files have been **modified by Agronome AI
-Inc. between 2026-08-01 and 2026-10-16**, relative to upstream commit `6a75a351`:
+Inc. between 2026-08-01 and 2026-12-07**, relative to upstream commit `3730775b`:
 
 ```
 modules/multispectral.py
@@ -269,6 +269,26 @@ cheap to re-apply.
 
 ---
 
+### 3.8 Pillow upgraded in the image build — `agro.Dockerfile`
+
+Upstream pins `Pillow==11.3.0` in `requirements.txt` and still does at 3.8.7. That version
+carries five CVEs fixed only in 13.0.0; the one that matters for a photogrammetry engine is
+**CVE-2026-112403**, a heap overflow in Pillow's JPEG decoder (CVSS 9.2, public reproducer
+in GHSA-8g5g-8vmr-9782). This engine decodes operator-supplied drone JPEGs, so that decoder
+is reachable by design.
+
+Our image build therefore upgrades Pillow to 13.0.0 on top of the mirrored base. This is the
+only part of the overlay that is not a copy of our own source files, and it is deliberately
+the only one — see `agro.Dockerfile` for why that boundary is worth keeping.
+
+Verified against the 3.8.7 image: Pillow 13.0.0 installs cleanly, `pillow-jxl-plugin` 1.3.4
+still encodes and decodes JPEG XL, the engine modules import, and ODX's own test suite runs
+40 tests with no new failures. The build asserts both the version and a JXL round-trip, for
+the same reason everything else here is asserted (§4).
+
+**This is a dependency change, not a correction to ODX's behaviour**, and it is listed here
+because it changes what our published image contains relative to upstream.
+
 ## 4. Why there is an applied-assertion
 
 `agro_verify.sh` fails if the corrections are not really present. **This is a scar, not
@@ -347,7 +367,7 @@ Stated plainly, because a fork that only lists its wins is not reviewable.
 - **Band alignment and four-band reconstruction may now be redundant with each other**
   (§3.5). Unverified.
 - **The four-band numbers predate the current OpenSfM.** The +23–71% track-length gains
-  were measured on OpenSfM `029bf053`; ODX 3.8.4 pins `a125a3d1`. Treat them as indicative
+  were measured on OpenSfM `029bf053`; ODX 3.8.7 pins `c303f195`. Treat them as indicative
   until re-measured.
 - **The corrections are validated on outputs, not against ground truth reflectance.** We
   have no calibrated reflectance panel measurements across these flights.
@@ -379,7 +399,7 @@ version tags, and a floating tag makes the build unreproducible.
 
 **The base must be built from the same upstream commit this branch is based on**, not
 merely "some ODX". The `COPY` carries four files; everything else is whatever the base
-image already had. Overlay 3.8.4's four onto a 3.8.3 base and you get a *mixed engine* —
+image already had. Overlay 3.8.7's four onto an older base and you get a *mixed engine* —
 these corrections at the new version, and `gsd.py`, `orthophoto.py`, `config.py` still at
 the old one. It runs and it looks right.
 

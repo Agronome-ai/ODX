@@ -37,9 +37,9 @@ registry to put them in (`DJI_M3M_FINDINGS.md` §6).
 | upstream | `https://github.com/WebODM/ODX` |
 | **shipping branch** | **`agronome/dji-m3m-multispectral`** — everything we ship |
 | `master` | clean upstream mirror, **0 commits ahead**. Keep it that way. |
-| merge base | `6a75a351` (ODX 3.8.4, synced 2026-10-16) |
-| ODX version at that base | **3.8.4** (`VERSION`) |
-| size of the fork | 16 files, ~3,400 lines added |
+| merge base | `3730775b` (ODX 3.8.7, synced 2026-12-07) |
+| ODX version at that base | **3.8.7** (`VERSION`) |
+| size of the fork | 16 files, ~3,500 lines added |
 | ⚠️ package rename | upstream moved `opendm/` → `modules/` in `97c30679` (2026-10-15). `stages/` did not move. |
 
 **Never commit to `master`.** It is the reference we diff against to know what is ours —
@@ -148,27 +148,55 @@ recompile; a source build would be hours of SuperBuild for four files.
 
 That is safe **only while the mirror is built from the upstream commit this branch is
 based on.** The `COPY` carries **four files**; every other upstream change is whatever the
-base image already had. Overlay 3.8.4's four onto a 3.8.2 base and you get a *mixed
-engine* — our corrections at 3.8.4, and `gsd.py`, `orthophoto.py`, `config.py` still at
+base image already had. Overlay 3.8.7's four onto a 3.8.2 base and you get a *mixed
+engine* — our corrections at 3.8.7, and `gsd.py`, `orthophoto.py`, `config.py` still at
 3.8.2. It runs, it looks right, and it is not the engine anyone thinks it is.
 
-**The 3.8.4 sync makes this worse than a mixed-Python engine, and the `COPY` cannot reach
-it at all:** upstream renamed the package, so a 3.8.4 overlay writes `/code/modules/*.py`
+**From 3.8.4 on this is worse than a mixed-Python engine, and the `COPY` cannot reach
+it at all:** upstream renamed the package, so a 3.8.7 overlay writes `/code/modules/*.py`
 into an image whose code still lives in `/code/opendm/`. Nothing would import our files.
 The VERSION guard catches it first, which is the only reason it is not a silent disaster.
 
 > ⚠️ **Do not reuse the reasoning from the 3.8.2 → 3.8.3 sync here.** That one did *not*
 > change OpenSfM: the mirror was tagged `v3.8.2-0f3864ea`, `0f3864ea` was the last bump,
-> and the pin was `029bf053` on both sides. **3.8.4 is different** — two more bumps put it
-> at `a125a3d1`, so this re-mirror genuinely recompiles OpenSfM, and four-band
-> reconstruction's +23–71% track-length numbers were all measured on `029bf053`. Re-measure
-> before quoting them against a 3.8.4 engine. The general rule still holds and is still the
-> real reason to re-mirror: **anything upstream changes outside our four files.**
+> and the pin was `029bf053` on both sides. **Every sync since has moved it** —
+> `029bf053` → `a125a3d1` at 3.8.4, then → `c303f195` at 3.8.7 — so a re-mirror genuinely
+> recompiles OpenSfM. Four-band reconstruction's +23–71% track-length numbers were all
+> measured on `029bf053` and are now **two pin moves stale**; re-measure before quoting
+> them against a 3.8.7 engine. The general rule still holds and is still the real reason to
+> re-mirror: **anything upstream changes outside our four files.**
 
 `agro.Dockerfile` now carries a **VERSION guard** that compares the repo's `VERSION`
 against the base image's `/code/VERSION` and fails the build when they differ. Same
 reasoning as the applied-assertion (§5): this is the one failure a four-file `COPY` cannot
 otherwise reveal, and every other mechanism in the chain fails silently.
+
+### The overlay is now "COPY plus ONE pinned package upgrade"
+
+`agro.Dockerfile` also upgrades **Pillow to 13.0.0** (BUG-243). This is the only thing in
+the overlay that is not a copy of our own files, and that boundary is worth defending.
+
+Why it cannot be solved by re-mirroring: **upstream pins `Pillow==11.3.0` in its own
+`requirements.txt` and still does at 3.8.7**, unmoved across the 29 commits since 3.8.4. A
+fresh mirror clears the apt-level findings (GDAL, urllib3, openssl) because they come with a
+new base layer, but Pillow comes back at 11.3.0 every single time. The urgent one is
+**CVE-2026-112403**, a heap overflow in Pillow's JPEG decoder (CVSS 9.2, public reproducer),
+and this engine decodes operator-uploaded drone JPEGs by design.
+
+Verified against the 3.8.7 image rather than assumed: Pillow 13.0.0 installs cleanly
+(`--break-system-packages` is required, the base marks its interpreter externally managed
+under PEP 668), `pillow-jxl-plugin` 1.3.4 still round-trips JPEG XL, the engine modules
+import, and ODX's suite runs 40 tests with no new failures. The build asserts the version
+**and** a JXL round-trip, for the same reason as §5.
+
+> 🛑 **Do not let this grow.** One pinned upgrade with a stated CVE and an assertion is
+> defensible. A pile of pip layers is a source build wearing a disguise, and it would
+> quietly invalidate "there is nothing to recompile" — the claim the whole thin-overlay
+> design rests on.
+
+> ⚠️ **A passing test suite is not the output check.** Pillow sits in the image decode
+> path. Before this ships, a known-good M3M flight has to be re-driven and its products
+> compared against the approved layers (DD-171 Phase 4f/4g-f). Roughly 2.5 h per flight.
 
 ### 🛑 Syncing to a newer upstream — the order matters
 
@@ -200,23 +228,31 @@ otherwise reveal, and every other mechanism in the chain fails silently.
    merge would have silently disabled `prepare_dji_irradiance` on every flight.
 
    The 3.8.3 → 3.8.4 sync produced the same shape again, and this time the tag **is**
-   present. `fb1586ea` makes upstream trust `RtkStdLon/Lat/Hgt` only when
+   present. `fb1586ea` made upstream trust `RtkStdLon/Lat/Hgt` only when
    `@drone-dji:RtkFlag == 50` (RTK fixed). Our M3M imagery carries all three tags with
    **`RtkFlag = 16`** — single-point, not fixed — on **1884 of 1884 images across two
-   sample flights**, so every photo now returns `None` from `get_gps_dop()`.
+   sample flights**, so under 3.8.4 every photo returned `None` from `get_gps_dop()` and
+   the GPS prior loosened from the measured 1.19 m / 2.21 m to ODX's default 3 m / 9 m.
 
-   Consequence, traced rather than assumed: `to_opensfm_exif` falls back to
-   `[gps_accuracy, gps_accuracy * 3]`, and `stages/dataset.py` overrides per-photo DOP
-   **only when `--gps-accuracy` is explicitly passed**. So:
+   > ✅ **Upstream reversed this at 3.8.7, and the loosening is gone.** `d08de4fe` changes
+   > the gate to `int(float(rtk_flag)) > 0`, and `86ff8067` makes it read both the
+   > `@drone-dji:` and `drone-dji:` spellings. `RtkFlag = 16` satisfies `> 0`, so our
+   > per-photo stddevs are trusted again. **Two things still moved, so do not assume this
+   > restores 3.8.2 behaviour exactly:**
+   >
+   > - the vertical fallback is now `[gps_accuracy, gps_accuracy]`, not
+   >   `[gps_accuracy, gps_accuracy * 3]` — on flights with no usable RTK tags the vertical
+   >   prior *tightens* threefold
+   > - the two-spelling read means flights whose tags carry the un-prefixed form now get a
+   >   prior where they previously silently fell through to `@Camera:GPSXYAccuracy`
+   >
+   > `stages/dataset.py` still overrides per-photo DOP **only when `--gps-accuracy` is
+   > explicitly passed**, so the app's ≥50%-fixed tiers are unaffected either way.
+   > **Re-measure GPS residuals before quoting any of the old numbers.**
 
-   - flights where the app sets `--gps-accuracy` (its ≥50%-fixed tiers) — **no change**,
-     the override already discarded the per-photo values
-   - flights where it does not (every `RtkFlag = 16` flight) — the GPS prior loosens from
-     the measured 1.19 m / 2.21 m to ODX's default **3 m / 9 m**
-
-   That is probably *more* correct, since trusting a 1.19 m standard deviation from a
-   single-point solution was over-confident. But it moves bundle-adjustment weighting on
-   real flights, so **re-measure GPS residuals before quoting the old numbers.**
+   Note the general shape, which has now recurred three syncs running: upstream keeps
+   changing DJI tag handling in `modules/photo.py`, the file our five extra XMP tags live
+   in. Read that file's diff every sync, even when it auto-merges.
 4. Update `VERSION` references, the merge base, and the AGPL §5(a) date range in
    `FORK.md`, `README.md` and this file.
 5. `./agro_verify.sh .` and `./agro_test.sh --docker`.
@@ -246,7 +282,7 @@ e.g.   v3.8.2-0f3864ea-m3m-b9f84514     <- what production actually ran as of 20
 >   git log -1 --format=%s <sha>          # then find that subject on the branch
 > ```
 >
-> `b9f84514` → `166280d5`. **Every rebase must leave a pushed `backup/` tag**, or the
+> `b9f84514` → `34948351`. **Every rebase must leave a pushed `backup/` tag**, or the
 > currently-deployed image becomes unidentifiable.
 
 ### ⚠️ CI verifies and tests, but does NOT build or push the image
@@ -608,14 +644,46 @@ and not rebuilt since**. The 2026-09-01 app-repo commit that looks like an engin
 
 Every one of this fork's own corrections *is* in that image (four-band, DD-196 provenance
 and the DD-200 revert all landed on or before 2026-08-19). What is **not** deployed is
-upstream: production runs the ODX **3.8.2** mirror, so it lacks 3.8.3 and 3.8.4 entirely —
-percentile GSD, the two GSD robustness fixes, the RTK-fixed-only fix, the COG change and
-two OpenSfM bumps. The VERSION guard is why: it has been correctly refusing to build a
-mixed engine since 2026-08-31, which is the intended behaviour and also eight weeks of
-nobody noticing a guard held the door shut.
+upstream: production runs the ODX **3.8.2** mirror, so as of 2026-12-07 it lacks 3.8.3
+through 3.8.7 entirely — percentile GSD, the two GSD robustness fixes, the RTK handling
+(tightened at 3.8.4, then loosened and given two-spelling tag reads at 3.8.7), the COG
+change, the OpenSfM OPK logic, the spherical-camera fix and **three** OpenSfM bumps. The
+VERSION guard is why: it has been correctly refusing to build a mixed engine since
+2026-08-31, which is the intended behaviour and also fourteen weeks of nobody noticing a
+guard held the door shut.
+
+That gap is now also a security finding. **BUG-243** records 17 fixable HIGH CVEs on the
+production drone worker, all inherited from this engine base — Pillow, GDAL, urllib3 and
+openssl. One rebuild of `engine-odx-agronome` from a current mirror clears them, except
+Pillow, which needs the explicit upgrade in `agro.Dockerfile` (§3). The time-boxed risk
+acceptance in the app repo's `.trivyignore.odx-worker` **expires 2026-12-31**.
 
 ### Owed
 
+- **Rebuild the engine image, and do the output check (BUG-243).** The blocking item. Mirror
+  `engine-odx` from upstream `3730775b` (3.8.7), repoint the `FROM` digest, build, then
+  re-drive the known-good M3M, RGB, stand-alone and PPK flights on staging and compare
+  reconstructed cameras vs captures, fragment count, every requested layer, PPK per tier,
+  and the M3M ortho banding and row-detail metrics against the approved layers. ~2.5 h per
+  M3M flight, ~3 h wall clock in parallel. **Risk acceptance expires 2026-12-31.**
+- **Re-measure what three OpenSfM bumps invalidated.** Four-band reconstruction's +23–71%
+  track-length gain and the 64.8% → 38.1% two-view figure were all measured on `029bf053`.
+  3.8.7 pins `c303f195`. Do not quote the old numbers against a current engine.
+- **Re-measure GPS residuals.** Upstream tightened the RTK gate at 3.8.4 and loosened it
+  again at 3.8.7, and changed the vertical fallback from `gps_accuracy * 3` to
+  `gps_accuracy`. Our flights are `RtkFlag = 16`, so both changes reach them. §3 has the
+  trace; what is owed is the measurement.
+- **Contribute back.** Nothing has been submitted yet, and `AGENTS.md` requires a human to
+  write it. Live demand exists — upstream issue **#39** asks for exactly our radiometry
+  work. Also owed: the `resize_match` `fy=fx` one-liner (**#41**, closed without the fix),
+  the seam-levelling switch (**#43**, same), `--matcher-neighbors N` silently zeroing
+  `matcher_graph_rounds`, and `--matcher-order` being a no-op on georeferenced data.
+- **`modules/photo.py` is upstream's churn surface.** Three syncs running, upstream has
+  changed DJI XMP tag handling in the one file our five extra tags live in, and it has
+  produced the only rebase conflicts each time. Read its diff every sync even when it
+  auto-merges. (Checked 2026-12-07: our five tags already read both the `@drone-dji:` and
+  `drone-dji:` spellings, so upstream's two-spelling change at 3.8.7 did **not** leave us
+  a gap. Re-check rather than assume next time.)
 - **The engine image is still built and pushed by hand.** CI here verifies and tests
   (§3a) but deliberately does not build or push — that belongs in the app repo, which
   already holds the GCP credentials and consumes the digest. Automating it is app-repo
@@ -625,12 +693,12 @@ nobody noticing a guard held the door shut.
   since it uses graph rounds rather than N×64 GPS pairs — but that is reasoning, not a
   measurement.
 - **Threshold calibration is still deferred, but no longer blocked.** DD-196 shipped
-  (`92327505`), so every M3M flight now leaves an `agronome_radiometric.json` recording
+  (`33adcdc8`), so every M3M flight now leaves an `agronome_radiometric.json` recording
   what the gate decided and on what evidence. What is owed is the *aggregation*: the gate
   refused 2 of 3 re-driven flights, and one (Green control 0.62 against a 0.80 limit) is
   near enough the line to be worth understanding, but setting thresholds needs a corpus of
   sidecars, not three. **Do not touch the constants until that corpus exists.**
-- **One reconstruction feeding both orthos.** The DD-200 revert (`166280d5`) established
+- **One reconstruction feeding both orthos.** The DD-200 revert (`34948351`) established
   that the multispectral and RGB orthos come from two *independent* reconstructions, so
   improving one in isolation moves them apart — MS↔RGB went 0.15 m → 0.62 m on a flat
   flight. The RGB frames are already in the multispectral dataset (885 usable = 177
