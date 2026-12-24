@@ -425,20 +425,24 @@ class ODM_Photo:
                             '@tiff:Model'
                         ])
 
-                    # DJI GPS tags
-                    self.set_attr_from_xmp_tag('longitude', xtags, [
+                    # DJI GPS tags. EXIF wins where it has a value (BUG-1240) —
+                    # on our flights the EXIF position is the PPK-corrected one and
+                    # these tags are the drone's raw fix. `relative_altitude` below
+                    # is deliberately unguarded: height above takeoff has no EXIF
+                    # equivalent, so there is nothing there to protect.
+                    self.set_attr_from_xmp_tag_if_unset('longitude', xtags, [
                         '@drone-dji:Longitude',
                         'drone-dji:Longitude',
                         '@drone-dji:GpsLongitude',
                         'drone-dji:GpsLongitude'
                     ], float)
-                    self.set_attr_from_xmp_tag('latitude', xtags, [
+                    self.set_attr_from_xmp_tag_if_unset('latitude', xtags, [
                         '@drone-dji:Latitude',
                         'drone-dji:Latitude',
                         '@drone-dji:GpsLatitude',
                         'drone-dji:GpsLatitude'
                     ], float)
-                    self.set_attr_from_xmp_tag('altitude', xtags, [
+                    self.set_attr_from_xmp_tag_if_unset('altitude', xtags, [
                         '@drone-dji:AbsoluteAltitude',
                         'drone-dji:AbsoluteAltitude'
                     ], float)
@@ -623,6 +627,34 @@ class ODM_Photo:
                     v = self.try_parse_fraction(v)
                 setattr(self, attr, cast(v))
     
+    def set_attr_from_xmp_tag_if_unset(self, attr, xmp_tags, tags, cast=None):
+        """Same as :meth:`set_attr_from_xmp_tag`, but never overwrites a value already read.
+
+        BUG-1240. The DJI position tags used the unguarded setter, so the XMP position
+        always won over EXIF. For an Agronome flight that is the CORRECTED position being
+        thrown away: our PPK step writes `GPS:GPSLatitude`, `GPS:GPSLongitude` and
+        `GPS:GPSAltitude` and nothing else, so the drone's own XMP tags still hold the raw
+        positions the correction exists to replace. Six production maps were built from raw
+        positions before this was found (median photo shift 0.54 m to 2.38 m).
+
+        The overwrite is older than it looks. Upstream `86ff8067` did not introduce it — it
+        added the un-prefixed tag spellings (`drone-dji:GpsLatitude` beside
+        `@drone-dji:Latitude`), and THAT is what made a block which had quietly matched
+        nothing on our imagery start firing on every photo.
+
+        `camera_make` and `camera_model`, set just above the GPS block, already take XMP only
+        as a fallback. This is that same rule applied to position.
+
+        The test is `tests/test_photo_position_precedence.py`; `agro_verify.sh` asserts both
+        this method and its three call sites, because a symbol with no call site is exactly
+        the failure in CLAUDE.md section 5.
+        """
+        if getattr(self, attr, None) is not None:
+            # Not `if not value` — a legitimate 0.0 (the Greenwich meridian, or sea level)
+            # is falsy and would read as "missing", handing the photo back to the raw tag.
+            return
+        self.set_attr_from_xmp_tag(attr, xmp_tags, tags, cast)
+
     def get_xmp_tag(self, xmp_tags, tags):
         if isinstance(tags, str):
             tags = [tags]

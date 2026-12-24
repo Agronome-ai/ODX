@@ -53,6 +53,7 @@ agro.Dockerfile  agro_verify.sh  agro_test.sh
 .github/workflows/agronome-ci.yml
 tests/test_multispectral_view_angle.py
 tests/test_multispectral_four_band.py
+tests/test_photo_position_precedence.py
 tests/test_multispectral_provenance.py
 ```
 
@@ -288,6 +289,42 @@ the same reason everything else here is asserted (§4).
 
 **This is a dependency change, not a correction to ODX's behaviour**, and it is listed here
 because it changes what our published image contains relative to upstream.
+
+### 3.9 EXIF position wins over the DJI XMP position — `modules/photo.py`
+
+Upstream reads a photo's position from EXIF, then overwrites it from the DJI XMP tags
+(`@drone-dji:Latitude` / `GpsLatitude` and friends) with **no condition**. In this fork the
+XMP position is now used only when EXIF supplied none.
+
+Why it matters here: our post-processing writes PPK-corrected coordinates to
+`GPS:GPSLatitude`, `GPS:GPSLongitude` and `GPS:GPSAltitude` and to nothing else, so the
+camera's own XMP tags still carry the **raw** fix that the correction exists to replace.
+Under the unguarded order every corrected flight was reconstructed from raw positions. On one
+production flight 545 of 552 solved cameras sat nearer the raw position (0.70 m) than the
+corrected one (2.48 m); across six affected flights the median photo moved 0.54 m to 2.38 m.
+
+**The overwrite is older than the symptom.** Upstream `86ff8067` ("More reliable parsing of
+DJI XMP tags", 2026-10-26) did not introduce it — it added the un-prefixed spellings
+(`drone-dji:GpsLatitude` beside `@drone-dji:Latitude`). On imagery that writes only the
+un-prefixed form the block had been matching nothing; after that commit it matched, and an
+overwrite that had been dormant for years began firing on every photo. So this is not a
+revert of `86ff8067`, whose own change is kept: a photo with no EXIF position still falls
+back to either spelling, and a test pins that.
+
+All three tags are guarded, not just latitude and longitude. The correction writes
+`GPSAltitude` too, so guarding only the horizontal pair would keep discarding the vertical
+half of it. `relative_altitude` is deliberately left unguarded — height above takeoff has no
+EXIF equivalent, so there is nothing there to protect.
+
+The guard is `is None`, not a truthiness test: `0.0` is a legitimate longitude (the Greenwich
+meridian) and a legitimate altitude (sea level), and a falsy check would hand those photos
+back to the raw tag. `tests/test_photo_position_precedence.py` pins that case, both tag
+spellings, and the altitude guard; `agro_verify.sh` asserts the method **and** all three call
+sites, and fails if any one of them slips back to the unguarded setter.
+
+**Upstream-relevant.** The precedence is arguably wrong for anyone who post-processes
+coordinates into EXIF, which is every PPK and RTK workflow that writes back to the file. It is
+on the list in `DJI_M3M_FINDINGS.md` for a human to raise upstream.
 
 ## 4. Why there is an applied-assertion
 
