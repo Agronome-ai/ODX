@@ -55,6 +55,31 @@ for tag in dji_flight_x_speed dji_flight_y_speed dji_calibrated_hmatrix \
     grep -q "${tag}" "$PHOTO" && note "xmp ${tag}" "ok" || bad "xmp ${tag}"
 done
 
+# --- EXIF position wins over the DJI XMP position (BUG-1240) ----------------------
+# Our PPK step writes the corrected position to GPS:GPSLatitude/GPSLongitude/GPSAltitude
+# and nothing else, so the drone's `drone-dji:` XMP tags still hold the RAW fix. Before
+# this guard the XMP tags overwrote EXIF unconditionally and six production maps were
+# built from raw positions.
+#
+# Asserted as symbol AND all three call sites: the guard lives in a one-line method, so
+# a revert that keeps the method but restores the plain setter at a call site would be
+# invisible to a symbol-only check — and a map built from raw positions looks completely
+# normal. Exactly the failure this script's header describes.
+grep -q "def set_attr_from_xmp_tag_if_unset" "$PHOTO" \
+    && note "symbol photo.set_attr_from_xmp_tag_if_unset" "ok" \
+    || bad "symbol photo.set_attr_from_xmp_tag_if_unset"
+for attr in longitude latitude altitude; do
+    grep -q "set_attr_from_xmp_tag_if_unset('${attr}'" "$PHOTO" \
+        && note "guarded xmp position ${attr}" "ok" \
+        || bad "guarded xmp position ${attr}"
+done
+# ...and that none of the three slipped back to the unguarded setter.
+for attr in longitude latitude altitude; do
+    grep -q "set_attr_from_xmp_tag('${attr}'" "$PHOTO" \
+        && bad "unguarded xmp position ${attr} (BUG-1240 regression)" \
+        || note "no unguarded xmp position ${attr}" "ok"
+done
+
 # --- model-level gating (DD-171 D11/4d) -------------------------------------------
 # The engine has no camera registry, so the guard IS the registry. A make-level guard
 # left in a path that applies M3M coefficients hands them to an M4E and produces a
@@ -148,5 +173,5 @@ if [ "$fail" != "0" ]; then
     exit 1
 fi
 echo "agro overlay verified: 12 symbols, 2 call sites, 5 XMP tags, model-level gating,"
-echo "seam switch, shape guard, four-band reconstruction,"
+echo "seam switch, shape guard, four-band reconstruction, EXIF position precedence,"
 echo "radiometric provenance, resize_match y-scale, no log.ODM_WARNING, all four compile."

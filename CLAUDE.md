@@ -69,6 +69,7 @@ agro_test.sh                      ODX suite + known-failure list
 tests/test_multispectral_view_angle.py
 tests/test_multispectral_four_band.py
 tests/test_multispectral_provenance.py
+tests/test_photo_position_precedence.py
 ```
 
 Note that `modules/osfm.py` is **not** in this list even though four-band reconstruction
@@ -498,6 +499,24 @@ Five XMP tags parsed that upstream ignores — `CalibratedOpticalCenterX/Y`,
 `CalibratedHMatrix`, `FlightXSpeed`, `FlightYSpeed`, and `drone-dji:BlackLevel` (the
 M3M stores black level only in the DJI namespace).
 
+**The EXIF position wins over the DJI XMP position (BUG-1240).** Upstream overwrites the
+EXIF position with `@drone-dji:Latitude`/`GpsLatitude` and friends **unconditionally**. Our
+PPK step writes the corrected coordinates to `GPS:GPSLatitude`/`GPSLongitude`/`GPSAltitude`
+and nothing else, so those XMP tags still hold the **raw** fix — every corrected flight was
+being reconstructed from raw positions, six production maps before it was caught. The three
+position tags now go through `set_attr_from_xmp_tag_if_unset`, which refuses to overwrite a
+value already read.
+
+> ⚠️ **Do not "simplify" this back, and do not read it as a revert of upstream `86ff8067`.**
+> That commit did not add the overwrite; it added the un-prefixed tag spellings, and that is
+> what made a block which had matched nothing on our imagery start firing. A photo with **no**
+> EXIF position still falls back to either spelling, which is `86ff8067`'s actual improvement
+> and is pinned by a test. Three further things are load-bearing and each is asserted:
+> **altitude is guarded too** (the correction writes `GPSAltitude`, so guarding only the
+> horizontal pair discards the vertical half), **`relative_altitude` is NOT guarded** (height
+> above takeoff has no EXIF equivalent), and the guard is **`is None`, not truthiness** —
+> `0.0` is a real longitude and a real altitude.
+
 `ODM_Photo.is_m3m()` is duplicated here rather than imported, deliberately, so
 `photo.py` keeps no import of `multispectral`. Used at `photo.py:769` in
 `get_vignetting_center`.
@@ -676,7 +695,9 @@ acceptance in the app repo's `.trivyignore.odx-worker` **expires 2026-12-31**.
 - **Contribute back.** Nothing has been submitted yet, and `AGENTS.md` requires a human to
   write it. Live demand exists — upstream issue **#39** asks for exactly our radiometry
   work. Also owed: the `resize_match` `fy=fx` one-liner (**#41**, closed without the fix),
-  the seam-levelling switch (**#43**, same), `--matcher-neighbors N` silently zeroing
+  the seam-levelling switch (**#43**, same), **the DJI XMP position
+overwriting a post-processed EXIF position** (affects every PPK/RTK workflow that writes
+back to the file, not just ours), `--matcher-neighbors N` silently zeroing
   `matcher_graph_rounds`, and `--matcher-order` being a no-op on georeferenced data.
 - **`modules/photo.py` is upstream's churn surface.** Three syncs running, upstream has
   changed DJI XMP tag handling in the one file our five extra tags live in, and it has
